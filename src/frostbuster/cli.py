@@ -23,6 +23,7 @@ from typing import Annotated
 import httpx
 import typer
 from rich.console import Console
+from rich.panel import Panel
 from rich.text import Text
 
 app = typer.Typer(help="Tuned recursive content discovery: dirs, subdomains, chains.",
@@ -149,6 +150,9 @@ async def brute_dirs(target: Target, wordlist: list[str], args) -> tuple[list[Fi
 
     limits = httpx.Limits(max_connections=args.concurrency)
     timeout = httpx.Timeout(args.timeout)
+    req_done = 0
+    batch_size = len(wordlist) * (1 + (len(args.extensions) if args.extensions else 0))
+    quiet = getattr(args, "quiet", False)
     async with httpx.AsyncClient(verify=False, limits=limits, timeout=timeout) as client:
         fp = await _fingerprint(client, base)
         while queue:
@@ -161,6 +165,10 @@ async def brute_dirs(target: Target, wordlist: list[str], args) -> tuple[list[Fi
                         candidates.add(f"{prefix}/{w}.{ext}")
             batch = await asyncio.gather(*[_fetch(client, base + p, target.headers)
                                           for p in sorted(candidates)])
+            req_done += len(batch)
+            if not quiet and (req_done % 20000 < batch_size):
+                console.print(f"[dim]  progress: {req_done}+ requests sent · "
+                              f"{len(finds)} findings · queue depth {len(queue)}[/dim]")
 
             for path, resp in zip(sorted(candidates), batch):
                 if resp is None or resp.status_code not in statuses:
@@ -191,11 +199,33 @@ async def brute_dirs(target: Target, wordlist: list[str], args) -> tuple[list[Fi
     return finds, extra_paths
 
 
+async def _detect_wildcard(domain: str) -> list[str]:
+    """Resolve two random names; if they answer, the domain is a DNS wildcard."""
+    import secrets
+    probes = [f"nx-{secrets.token_hex(6)}.{domain}", f"nx-{secrets.token_hex(6)}.{domain}"]
+    results = await asyncio.gather(*[_resolve(p) for p in probes])
+    answered = [r for r in results if r]
+    if len(answered) == 2:
+        return sorted({ip for r in answered for ip in r})
+    return []
+
+
 async def brute_subdomains(domain: str, wordlist: list[str], args,
                            target_headers: dict | None) -> list[Find]:
     """DNS-based enumeration; with --vhost, also validate via Host header baseline."""
     finds: list[Find] = []
     candidates = [f"{w}.{domain}" for w in wordlist]
+
+    wildcard_ips = await _detect_wildcard(domain)
+    if wildcard_ips:
+        console.print(Panel(
+            f"[bold yellow]DNS wildcard detected on {domain}[/bold yellow]\n"
+            f"Any name resolves to: {', '.join(wildcard_ips)}\n"
+            "[dim]DNS-based results are unreliable here. Use --vhost to validate by content, "
+            "or DNS answers will be reported as UNVERIFIED.[/dim]",
+            title="WILDCARD DNS", border_style="yellow",
+        ))
+
     console.print(f"[dim]Resolving {len(candidates)} subdomains of {domain} ...[/dim]")
     total = len(candidates)
     resolved_count = 0
@@ -222,13 +252,22 @@ async def brute_subdomains(domain: str, wordlist: list[str], args,
             baseline_resp = await _fetch(client, base, target_headers)
             baseline = (baseline_resp.text[:400] if baseline_resp else "")
             vhost_checks = []
+            checked_candidates = []
             for cand, ips in zip(candidates, results):
-                if ips:
-                    vhost_checks.append(_fetch(client, base, {**target_headers, "Host": cand}))
+                if not ips:
+                    continue
+                if wildcard_ips and set(ips) <= set(wildcard_ips):
+                    continue  # only wildcard IPs — content check would be baseline anyway
+                checked_candidates.append((cand, ips))
+                vhost_checks.append(_fetch(client, base, {**target_headers, "Host": cand}))
+            if wildcard_ips:
+                skipped = sum(1 for _, ips in zip(candidates, results)
+                              if ips and set(ips) <= set(wildcard_ips))
+                if skipped:
+                    console.print(f"[dim]  skipped {skipped} candidates resolving only to wildcard IPs[/dim]")
             vhost_resps = await asyncio.gather(*vhost_checks)
             checked = {}
-            for cand, ips, resp in zip([c for c, i in zip(candidates, results) if i],
-                                       [i for i in results if i], vhost_resps):
+            for (cand, ips), resp in zip(checked_candidates, vhost_resps):
                 if resp is not None and resp.text[:400] != baseline:
                     m = re.search(r"<title[^>]*>(.*?)</title>", resp.text, re.I | re.S)
                     title = re.sub(r"\s+", " ", m.group(1)).strip()[:60] if m else ""
@@ -254,8 +293,11 @@ async def brute_subdomains(domain: str, wordlist: list[str], args,
         for cand, ips in zip(candidates, results):
             if ips:
                 finds.append(Find("sub", cand, domain, 0, 0, 0))
+                flag = " [red]UNVERIFIED (wildcard DNS)[/red]" if wildcard_ips else ""
                 console.print(f"[magenta][SUB][/magenta] [cyan]{cand}[/cyan]"
-                            f" [dim]({', '.join(ips)})[/dim]")
+                            f" [dim]({', '.join(ips)})[/dim]{flag}")
+        if wildcard_ips:
+            console.print("[yellow]All DNS answers above are unverified — the wildcard makes every name 'exist'.[/yellow]")
     return finds
 
 
