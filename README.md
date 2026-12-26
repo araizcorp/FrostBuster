@@ -1,6 +1,6 @@
 # FrostBuster
 
-![Category](https://img.shields.io/badge/RECON-FROSTBUSTER-red?style=for-the-badge) ![Python](https://img.shields.io/badge/PYTHON-3.9%2B-green?style=for-the-badge&logo=python&logoColor=white) ![Author](https://img.shields.io/badge/AUTHOR-PEDRO%20ARAIZ%20(ARAIZCORP)-1f2937?style=for-the-badge) [![Stars](https://img.shields.io/github/stars/araizcorp/FrostBuster?style=for-the-badge&color=gold)](https://github.com/araizcorp/FrostBuster/stargazers)
+![Category](https://img.shields.io/badge/ARAIZCORP-FROSTBUSTER-red?style=for-the-badge) ![Python](https://img.shields.io/badge/PYTHON-3.9%2B-green?style=for-the-badge&logo=python&logoColor=white) ![Author](https://img.shields.io/badge/AUTHOR-PEDRO%20ARAIZ%20(ARAIZCORP)-1f2937?style=for-the-badge) [![Stars](https://img.shields.io/github/stars/araizcorp/FrostBuster?style=for-the-badge&color=gold)](https://github.com/araizcorp/FrostBuster/stargazers)
 
 
 ```text
@@ -11,9 +11,6 @@
                        |__/
   Recursive discovery tuned · AraizCorp Security Research
 ```
-
-![FrostBuster](docs/images/frostbuster-subs.jpg)
-
 
 **FrostBuster** is a recursive content discovery tool, a "tuned" feroxbuster:
 directory brute force with **anti-soft-404 calibration**, **subdomains via DNS and/or
@@ -34,6 +31,12 @@ available to the public** — FrostBuster is published as a standalone, free too
   response against the catch-all baseline — detects virtual hosts DNS does not
   resolve). Validated vhosts also show the page **`<title>`** so you see which
   service each subdomain is at a glance: `[SUB] admin.t "Grafana Login"`.
+- **DNS wildcard detection**: two random names are resolved before enumerating; if
+  they answer, the domain is a wildcard and DNS results are flagged
+  `UNVERIFIED` (or filtered to content-validated vhosts in `--vhost` mode) —
+  no more 100k fake subdomains from `*.example.com` records.
+- **Live progress counters** for both phases: `progress: X/Y checked · N found`
+  during DNS resolution and every ~20k requests during directory brute force.
 - **Recursive subdomains** (`--sub-depth N`): finds `dev.example.com` and can then
   search `ci.dev.example.com`.
 - **Chain tree** at the end: see `/` → `/admin/` → `/admin/users/` →
@@ -47,9 +50,6 @@ cd FrostBuster
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e .
 ```
-
-![FrostBuster](docs/images/frostbuster-dir.png)
-
 
 Or use the bundled installer:
 
